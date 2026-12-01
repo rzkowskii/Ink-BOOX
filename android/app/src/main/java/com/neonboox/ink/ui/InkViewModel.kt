@@ -251,6 +251,9 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
                     selectedStrokesForAction = emptyList(),
                     selectedAttachment = null,
                     awaitingPhotoSendConfirm = false,
+                    // Text read from the previous page never follows you to this one (it may be private).
+                    pendingTranscript = "",
+                    showTranscriptBar = false,
                     recoverableTaskId = null,
                     canUndo = false,
                     canRedo = false
@@ -296,7 +299,7 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
         val state = _uiState.value
         val cfg = state.config ?: app.settingsStore.load()
         if (state.activePage?.isPrivate == true || (state.activeNotebook?.kind == "INKWELL" && cfg.inkwellNeverSent)) {
-            _uiState.update { it.copy(statusNotice = "Blocked by Privacy settings (Inkwell/Page is local-only).") }
+            _uiState.update { it.copy(pendingTranscript = "", statusNotice = "Blocked by Privacy settings (Inkwell/Page is local-only).") }
             return
         }
         val label = block.textContent.lineSequence().firstOrNull()?.take(48)?.ifBlank { block.blockType } ?: block.blockType
@@ -642,7 +645,8 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
             if (attachedBitmap != null && attachedBitmap !== pendingPhotoBitmap && !attachedBitmap.isRecycled) {
                 attachedBitmap.recycle()
             }
-            _uiState.update { it.copy(statusNotice = "Blocked by Privacy settings (Inkwell/Page is local-only).") }
+            // Keep nothing read from a private page in the typing box, so it can't be sent later.
+            _uiState.update { it.copy(pendingTranscript = "", statusNotice = "Blocked by Privacy settings (Inkwell/Page is local-only).") }
             return
         }
 
@@ -996,7 +1000,7 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
         val cfg = state.config ?: app.settingsStore.load()
         // Private pages (and the Inkwell when set to local-only) never go to AI, artwork included.
         if (page.isPrivate || (state.activeNotebook?.kind == "INKWELL" && cfg.inkwellNeverSent)) {
-            _uiState.update { it.copy(statusNotice = "Blocked by Privacy settings (Inkwell/Page is local-only).") }
+            _uiState.update { it.copy(pendingTranscript = "", statusNotice = "Blocked by Privacy settings (Inkwell/Page is local-only).") }
             return
         }
         viewModelScope.launch {

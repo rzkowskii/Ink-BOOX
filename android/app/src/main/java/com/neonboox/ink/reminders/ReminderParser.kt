@@ -154,4 +154,32 @@ object ReminderParser {
         if (candidate.isAfter(base)) return candidate
         return date.plusDays(if (weekday == null) 1 else 7).atTime(time).atZone(zone)
     }
+
+    /**
+     * Plain words for a saved reminder, for lists: "Once · Wed 2 Dec, 10:00 AM",
+     * "Every Sunday · next Sun 6 Dec, 9:00 AM", "Every day · next Thu 3 Dec, 7:30 AM",
+     * with "snoozed until 10:15 AM" when a snooze is in effect.
+     */
+    fun describe(
+        recurrenceRule: String,
+        triggerAtEpochMs: Long,
+        zoneId: String,
+        snoozedUntilMs: Long? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val zone = runCatching { ZoneId.of(zoneId) }.getOrDefault(ZoneId.systemDefault())
+        val whenFmt = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a", Locale.US)
+        val next = java.time.Instant.ofEpochMilli(triggerAtEpochMs).atZone(zone).format(whenFmt)
+        val parts = recurrenceRule.split(":")
+        val label = when {
+            parts.firstOrNull() == "DAILY" -> "Every day · next $next"
+            parts.firstOrNull() == "WEEKLY" && parts.size >= 2 ->
+                "Every ${parts[1].lowercase().replaceFirstChar { it.uppercase() }} · next $next"
+            else -> "Once · $next"
+        }
+        val snooze = snoozedUntilMs?.takeIf { it > nowMs }?.let {
+            " · snoozed until " + java.time.Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+        } ?: ""
+        return label + snooze
+    }
 }

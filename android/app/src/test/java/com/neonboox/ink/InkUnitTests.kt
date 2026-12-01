@@ -81,6 +81,20 @@ class InkUnitTests {
     }
 
     @Test
+    fun reminderDescription_isPlainWords() {
+        val zone = ZoneId.of("Australia/Sydney")
+        val wedTen = ZonedDateTime.of(2026, 12, 2, 10, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val sunNine = ZonedDateTime.of(2026, 12, 6, 9, 0, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals("Once · Wed 2 Dec, 10:00 AM", ReminderParser.describe("NONE", wedTen, "Australia/Sydney"))
+        assertEquals("Every Sunday · next Sun 6 Dec, 9:00 AM", ReminderParser.describe("WEEKLY:SUNDAY:09:00", sunNine, "Australia/Sydney"))
+        assertEquals("Every day · next Wed 2 Dec, 10:00 AM", ReminderParser.describe("DAILY:10:00", wedTen, "Australia/Sydney"))
+        assertEquals(
+            "Once · Wed 2 Dec, 10:00 AM · snoozed until 10:15 AM",
+            ReminderParser.describe("NONE", wedTen, "Australia/Sydney", snoozedUntilMs = wedTen + 15 * 60_000, nowMs = wedTen)
+        )
+    }
+
+    @Test
     fun replyMarkdown_isDroppedFromHandwrittenProse() {
         val raw = "## Answer\n- **Asterisk (*):** the *most* direct reading, see `README`.\n* second point\nPlain 2 * 3 * 4 stays."
         val prose = (parseReplySegments(raw).single() as ParsedSegment.Prose).text

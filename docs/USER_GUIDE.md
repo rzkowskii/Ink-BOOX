@@ -269,7 +269,7 @@ Tap **Today** on Home to open the planner. It shows the current week, with today
 
 > Remind me to take the bins out every Wednesday at 7 pm
 
-Ink shows what it understood underneath, such as *Repeats weekly • Next: …*. If it looks right, tap **Save**.
+Ink shows what it understood underneath, such as *Repeats weekly • Next: …*. If it looks right, tap **Save**. In your list, each reminder then reads in plain words, such as *Once · Wed 2 Dec, 10:00 AM* or *Every Sunday · next Sun 6 Dec, 9:00 AM*.
 
 Ink understands:
 
@@ -318,7 +318,7 @@ Open it from **Style** on Home, or **Settings → Style**. Make your changes, th
 - **How Ink writes its replies**: *Cursive* or *Neat print*, in *Blue ink* or *Black ink*.
 - **Reply text size**: from 16 to 32.
 - **Send by writing "send"**: finish a note with the word *send* and Ink sends it. The Ask Ink button always works. Off at first.
-- **Show replies word by word**: off at first, so replies appear a sentence at a time, which is calmer on e-ink.
+- **Show replies word by word**: off at first, so replies appear a few words or a sentence at a time, which is calmer on e-ink.
 - **Draw with a finger too**: off at first, so only the pen draws and a resting hand leaves no marks. This switch takes effect at once, and turns itself off again when Ink restarts.
 - **The Diary**: the pause before the page answers, and **Keep diary pages**.
 - **Your name**: used in the Home greeting. Optional.
@@ -396,7 +396,7 @@ Ink is built to keep your writing on the tablet. None of it leaves until you ask
 - **Private pages.** Use **Mark page private** in the page menu (**…**). A private page is never sent to any AI, whatever other settings say. That covers Ask Ink, attachments and artwork. It's also left out of conversation context, and Ink never takes memories from it. A *private* badge shows in the header.
 - **Keep the Inkwell on this tablet.** When this is on, nothing in the Inkwell is ever sent to an AI.
 - **Ask before sending pictures.** On at first. Ink checks with you before a sketch, photo or PDF page leaves the tablet.
-- **Recently sent to an AI.** A short list of your latest notebook and Research requests, with the time and your main AI service. (With **Both**, a request your paid key answers is still listed under the free service.) The Diary, Coding and Generate Art don't appear here.
+- **Recently sent to an AI.** A short list of your latest notebook and Research requests, with the time and the AI service that got each one. (With **Both**, a request your paid key answers is listed under the paid service.) The Diary, Coding and Generate Art don't appear here.
 
 **About the Diary.** When you write in the Diary, Ink sends a picture of the page (if your AI model can read pictures) together with the text it read, and the last few kept Diary pages for context. *Ask before sending pictures* applies to your notebooks, not the Diary. Turn off **Keep diary pages** in **Style** if you don't want the Diary to keep or recall past pages.
 
@@ -421,7 +421,7 @@ Backups saved inside Ink are deleted if you uninstall the app. Use **Export ZIP�
 - **Refresh.** E-ink screens can leave faint traces. Tap **Refresh** in the dock, **refresh** at the top of other screens, or the refresh icon in the Diary.
 - **Handwriting.** Ink reads English handwriting. The first time, it needs the internet to download the handwriting model. After that, reading works offline.
 - **Offline.** Without a connection you can still write, erase, turn pages, search, look through your memories, and use reminders and backups. Only the AI parts wait for a connection.
-- **Version 0.1** doesn't yet have a way to rename or delete notebooks and pages, or a list of bookmarked pages.
+- **Version 0.1.2** doesn't yet have a way to rename or delete notebooks and pages, or a list of bookmarked pages.
 - **Help in the app.** **Settings → Pen help** has a one-screen summary of what the pen can do.
 
 If something isn't working, the [Install guide's troubleshooting section](INSTALL.md#9-troubleshooting) covers the common problems.

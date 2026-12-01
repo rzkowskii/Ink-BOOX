@@ -282,7 +282,7 @@ fun HomeScreen(
                         )
                         Text(rem.title, fontFamily = InkFonts.HandPrint, fontSize = 21.sp, color = InkPalette.InkBlack)
                         Spacer(Modifier.width(10.dp))
-                        Text(rem.recurrenceRule.lowercase().substringBefore(":"), fontFamily = InkFonts.HandPrint, fontSize = 15.sp, color = InkPalette.InkMuted)
+                        Text(com.neonboox.ink.reminders.ReminderParser.describe(rem.recurrenceRule, rem.triggerAtEpochMs, rem.zoneId, rem.snoozedUntilMs), fontFamily = InkFonts.HandPrint, fontSize = 15.sp, color = InkPalette.InkMuted)
                     }
                 }
             }
@@ -925,7 +925,7 @@ fun PlannerScreen(
                     Checkbox(checked = rem.completed, onCheckedChange = { vm.toggleReminderComplete(rem) })
                     Column(modifier = Modifier.weight(1f)) {
                         Text(rem.title, fontFamily = InkFonts.HandPrint, fontSize = 22.sp, color = InkPalette.InkBlack)
-                        Text("${rem.recurrenceRule} · ${rem.zoneId}", fontFamily = InkFonts.HandPrint, fontSize = 15.sp, color = InkPalette.InkMuted)
+                        Text(com.neonboox.ink.reminders.ReminderParser.describe(rem.recurrenceRule, rem.triggerAtEpochMs, rem.zoneId, rem.snoozedUntilMs), fontFamily = InkFonts.HandPrint, fontSize = 15.sp, color = InkPalette.InkMuted)
                     }
                     UnderlinedLink("snooze", onClick = { vm.snoozeReminder(rem, 15) }, fontSizeSp = 16f)
                     Spacer(Modifier.width(12.dp))
