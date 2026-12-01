@@ -1,0 +1,13 @@
+{
+  "name": "ink-mac-gateway",
+  "version": "1.0.0",
+  "description": "Minimal authenticated Mac gateway for Ink on the BOOX Tab Ultra C Pro",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

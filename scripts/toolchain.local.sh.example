@@ -1,0 +1,32 @@
+# Personal toolchain paths for scripts/build-and-install.sh.
+#
+# Copy this file to scripts/toolchain.local.sh (gitignored) and keep only the lines you need.
+# The build script reads it before it searches the usual places, so anything you set here wins.
+# It is plain bash, read with `.`: you can use $HOME, ${VAR:-default} and if-statements.
+# Every line below is an example; remove the leading # to use one.
+
+# JDK 21.
+# Default search: JAVA_HOME, then `/usr/libexec/java_home -v 21`, then Homebrew openjdk@21.
+#JAVA_HOME="/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home"
+#JAVA_HOME="/usr/lib/jvm/java-21-openjdk-amd64"
+
+# Android SDK with platform 34.
+# Default search: ANDROID_HOME, then ANDROID_SDK_ROOT, ~/Library/Android/sdk, ~/Android/Sdk.
+#ANDROID_HOME="$HOME/Library/Android/sdk"
+
+# Gradle 8 (8.10.2 is known to work). This repository has no Gradle wrapper.
+# Default: `gradle` on PATH.
+#GRADLE="$HOME/tools/gradle-8.10.2/bin/gradle"
+
+# Gradle's cache folder. Left unset, Gradle uses ~/.gradle.
+#GRADLE_USER_HOME="$HOME/.gradle"
+
+# Extra arguments for every Gradle run. This is a bash array, so add to it with +=( ).
+#INK_GRADLE_ARGS+=(--offline)
+
+# adb: the script already falls back to $ANDROID_HOME/platform-tools. Set PATH only if adb lives elsewhere.
+#PATH="$HOME/tools/platform-tools:$PATH"
+
+# Debug and perf builds are signed with $ANDROID_USER_HOME/debug.keystore (default: ~/.android).
+# Keep using the same key, or Android refuses to update the copy already on your tablet.
+#ANDROID_USER_HOME="$HOME/.android"

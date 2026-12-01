@@ -1,0 +1,23 @@
+# Local & secrets
+*.env
+gateway.conf
+gateway/data/
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore
+scripts/toolchain.local.sh
+
+# Build outputs
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/app/release/
+*.apk
+*.aab
+.DS_Store
+node_modules/
+
+# Raw media recordings
+docs/media/raw/

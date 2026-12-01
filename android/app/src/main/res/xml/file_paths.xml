@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="ink_assets" path="assets/" />
+    <files-path name="ink_exports" path="exports/" />
+    <cache-path name="ink_cache" path="." />
+</paths>

@@ -1,0 +1,68 @@
+# Ink gateway configuration template
+# Copy to gateway.conf in this folder (gitignored) and keep that file out of git, APKs, logs and notebook exports.
+# Plain KEY=VALUE lines. One pair of surrounding quotes is removed; "# comments" after a value are not supported.
+# Each setting is explained above it; ARCHITECTURE.md describes the access levels and privacy rules.
+
+# Where the gateway listens. Left out, it listens on 127.0.0.1 only (this Mac, or the tablet through `adb reverse`).
+# 0.0.0.0 is the opt-in that lets the tablet reach it over Wi-Fi: everything on that network can then connect,
+# and without TLS the pairing secret and page content travel unencrypted. Use it only on a network you trust.
+# INK_GATEWAY_HOST=0.0.0.0
+INK_GATEWAY_PORT=8787
+# Must be replaced: the gateway answers 401 to everything while this placeholder is in place.
+# Generate one with: openssl rand -hex 32
+INK_GATEWAY_TOKEN=replace-with-random-hex-secret
+INK_DEFAULT_PROVIDER=anthropic
+
+# Optional TLS. The Ink app accepts only publicly trusted certificates (for example the pair written by
+# `tailscale cert <machine>.<tailnet>.ts.net`); a self-signed certificate is refused by the tablet.
+# Set both or neither. The files are read once at startup, so restart the gateway after renewing them.
+# INK_TLS_CERT=/path/to/cert.pem
+# INK_TLS_KEY=/path/to/key.pem
+
+# Cloud providers: put API keys in this file, e.g.
+# ANTHROPIC_API_KEY=
+# OPENAI_API_KEY=
+# Do not export them in the shell or in the launchd plist: a process's startup environment is
+# readable by other local processes. If the gateway finds keys there, it switches run_python off.
+# A provider the tablet asks for is used or refused; the gateway never substitutes another one.
+ANTHROPIC_MODEL=claude-sonnet-5-5
+# Optional: low | medium | high | xhigh | max. "low" gives the quickest notebook replies.
+# ANTHROPIC_EFFORT=low
+# ANTHROPIC_MAX_TOKENS=64000
+OPENAI_MODEL=gpt-4.1
+OPENAI_IMAGE_MODEL=gpt-image-1
+DEEPSEEK_MODEL=deepseek-chat
+QWEN_MODEL=qwen-plus
+GEMINI_MODEL=gemini-2.5-flash
+
+# Local macOS models (LM Studio :1234/v1, llama.cpp :8080/v1, Ollama :11434/v1)
+LOCAL_OPENAI_BASE_URL=http://localhost:1234/v1
+LOCAL_OPENAI_MODEL=local-model
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=qwen2.5:14b
+
+# Access level: isolated | workspace | mac_full. Anything else is treated as isolated.
+#   isolated  - no file tools
+#   workspace - the model may read files under INK_WORKSPACE_DIR
+#   mac_full  - the model may read any file this Mac user can
+# Known credential stores (gateway.conf, *.env, keystores, .git, .ssh, .aws, .docker, gh, keychains, .netrc,
+# .npmrc and similar) and gateway data are refused at every level; mac_full can still read other secrets.
+INK_ACCESS_LEVEL=isolated
+# The folder the workspace level may read. Left out, it is the folder that holds gateway/ (this repository).
+# INK_WORKSPACE_DIR=/path/to/your/notes
+
+# run_python runs only inside the macOS sandbox (no network, no access to your files) and is
+# withdrawn when that sandbox is not available. Set to 0 to switch the tool off entirely.
+# INK_ENABLE_PYTHON=0
+# INK_PYTHON_BIN=/opt/homebrew/bin/python3
+
+# Finished replies are kept in data/tasks for "Recover reply". Delete them after this many days
+# (remove the line to keep them forever).
+INK_TASK_RETENTION_DAYS=7
+
+# Test and proxy use only: point a cloud provider at another server. API keys go wherever these point.
+# OPENAI_BASE_URL=https://api.openai.com/v1
+# DEEPSEEK_BASE_URL=https://api.deepseek.com
+# QWEN_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+# ANTHROPIC_BASE_URL=https://api.anthropic.com
+# GEMINI_BASE_URL=https://generativelanguage.googleapis.com
