@@ -160,21 +160,58 @@ object AiRouting {
         else -> true
     }
 
+    private fun hasPartner(cfg: GatewayConfig): Boolean =
+        cfg.heavyProvider.isNotBlank() && cfg.heavyProvider != cfg.preferredProvider
+
+    /** Coding mode goes to the partner only when it is a paid cloud provider, never to a Local Mac / free one. */
+    fun routesCoding(cfg: GatewayConfig): Boolean = hasPartner(cfg) && ProviderModels.isCloud(cfg.heavyProvider)
+
+    /** Pages with images go to the partner when the default cannot read them and the partner can. */
+    fun routesPhotos(cfg: GatewayConfig): Boolean =
+        hasPartner(cfg) && !supportsVision(cfg, cfg.preferredProvider) && supportsVision(cfg, cfg.heavyProvider)
+
     /**
-     * The default provider handles everything, except that a separate "heavy" provider (if set)
-     * takes Coding mode and any page with images the default cannot read.
+     * The default provider handles everything, except that a separate "heavy" partner (if set)
+     * takes Coding mode (when it is a paid provider) and any page with images the default cannot read.
      */
-    fun providerFor(cfg: GatewayConfig, mode: String, hasImages: Boolean): String {
-        val heavy = cfg.heavyProvider
-        if (heavy.isBlank() || heavy == cfg.preferredProvider) return cfg.preferredProvider
-        if (mode == "coding") return heavy
-        if (hasImages && !supportsVision(cfg, cfg.preferredProvider)) return heavy
-        return cfg.preferredProvider
+    fun providerFor(cfg: GatewayConfig, mode: String, hasImages: Boolean): String = when {
+        mode == "coding" && routesCoding(cfg) -> cfg.heavyProvider
+        hasImages && routesPhotos(cfg) -> cfg.heavyProvider
+        else -> cfg.preferredProvider
     }
 
-    /** Config to run a request with: a routed provider never inherits the default's model override. */
+    private fun isFreeOrLocal(provider: String): Boolean = provider == "local" || provider == COMPAT_PROVIDER
+
+    /**
+     * The partner after the model switcher makes [picked] the default. Picking any other default
+     * keeps the partner. Picking the partner itself swaps the two when the other side is the Local
+     * Mac or a free service: back on Local/free, the paid provider takes Coding again; on a paid
+     * text-only provider, the Local/free default keeps reading photos. Otherwise the partner rests
+     * until another default is picked.
+     */
+    fun heavyAfterPick(cfg: GatewayConfig, picked: String): String {
+        val heavy = cfg.heavyProvider
+        val prev = cfg.preferredProvider
+        if (heavy.isBlank() || picked != heavy || prev == picked) return heavy
+        return when {
+            isFreeOrLocal(picked) && ProviderModels.isCloud(prev) -> prev
+            isFreeOrLocal(prev) && !supportsVision(cfg, picked) && supportsVision(cfg, prev) -> prev
+            else -> heavy
+        }
+    }
+
+    /**
+     * Config to run a request with: a routed provider never inherits the default's model override;
+     * it runs its own remembered model (or its default).
+     */
     fun effectiveConfig(cfg: GatewayConfig, mode: String, hasImages: Boolean): GatewayConfig {
         val p = providerFor(cfg, mode, hasImages)
-        return if (p == cfg.preferredProvider) cfg else cfg.copy(preferredProvider = p, directModel = "", compatModel = "")
+        if (p == cfg.preferredProvider) return cfg
+        val slots = ProviderModels.slotsForSave(cfg)
+        return cfg.copy(
+            preferredProvider = p,
+            directModel = ProviderModels.activeModel(slots, p),
+            compatModel = if (p == COMPAT_PROVIDER) cfg.compatModel else "",
+        )
     }
 }

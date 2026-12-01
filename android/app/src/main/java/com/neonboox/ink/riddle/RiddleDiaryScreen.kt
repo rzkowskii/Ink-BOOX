@@ -1,6 +1,7 @@
 package com.neonboox.ink.riddle
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
@@ -31,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +73,12 @@ fun RiddleDiaryScreen(
     paperColorMode: String = SettingsStore.PAPER_MODE_WARM,
     onOpenSettings: () -> Unit,
     onExit: () -> Unit,
+    /** Shown in the "…" menu as "AI model: <label>". */
+    aiModelLabel: String = "",
+    /** Opens AI & privacy (keys and models). */
+    onOpenAiSettings: () -> Unit = {},
+    /** The one-tap model switcher panel; null hides the "AI model" row. */
+    modelSwitcher: (@Composable (onClose: () -> Unit, onManage: () -> Unit, modifier: Modifier) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -93,17 +101,29 @@ fun RiddleDiaryScreen(
     // Diary settings shown in its menu (paper ruling, who answers); saved off the main thread.
     var diaryCfg by remember { mutableStateOf(app.settingsStore.load()) }
     var menuOpen by remember { mutableStateOf(false) }
+    var switcherOpen by remember { mutableStateOf(false) }
+    // True when the menu or the model switcher stopped a pending idle auto-send; it restarts on close.
+    var idleSendPaused by remember { mutableStateOf(false) }
     var customDraft by remember { mutableStateOf(diaryCfg.riddleCustomPrompt) }
 
     fun updateDiaryCfg(change: (com.neonboox.ink.ai.GatewayConfig) -> com.neonboox.ink.ai.GatewayConfig) {
-        val next = change(diaryCfg)
+        // The AI choice comes from the stored settings, so a model picked in the switcher is never
+        // written back over; the Diary's own settings come from its copy (its saves run off the main thread).
+        val next = com.neonboox.ink.ai.ModelSwitcher.withRoutingFrom(change(diaryCfg), app.settingsStore.load())
         diaryCfg = next
         scope.launch(Dispatchers.IO) { app.settingsStore.save(next) }
     }
 
+    // Hardware ink stays paused while the menu or the model switcher covers the page.
     fun setMenu(open: Boolean) {
         menuOpen = open
-        surfaceRef?.setMenuOpen(open)
+        surfaceRef?.setMenuOpen(menuOpen || switcherOpen)
+    }
+
+    fun setSwitcher(open: Boolean) {
+        switcherOpen = open
+        if (open) menuOpen = false
+        surfaceRef?.setMenuOpen(menuOpen || switcherOpen)
     }
 
     /** Keeps whatever page the user would otherwise lose by leaving now. Call before pauseForExit. */
@@ -131,7 +151,13 @@ fun RiddleDiaryScreen(
         onExit()
     }
 
-    BackHandler { if (menuOpen) setMenu(false) else exitDiary() }
+    BackHandler {
+        when {
+            switcherOpen -> setSwitcher(false)
+            menuOpen -> setMenu(false)
+            else -> exitDiary()
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -456,22 +482,53 @@ fun RiddleDiaryScreen(
         }
     }
 
-    fun scheduleIdleCommit(view: RiddleDiarySurfaceView, currentStrokes: List<VectorStroke>) {
+    /**
+     * Sends the page once the pen has rested for the idle delay. [restartClock] counts the delay
+     * from now as well (used when a menu closes, so the page is not sent the moment it does).
+     */
+    fun scheduleIdleCommit(view: RiddleDiarySurfaceView, currentStrokes: List<VectorStroke>, restartClock: Boolean = false) {
         idleTimerJob?.cancel()
         hasInkOnPage = currentStrokes.isNotEmpty()
         if (currentStrokes.isEmpty()) return
         val idleMs = app.settingsStore.load().riddleIdleDelayMs.coerceIn(1200L, 6000L)
+        val startedAt = SystemClock.uptimeMillis()
         diaryNotice = null
         // Idle means idleMs since the pen last touched the page, with the pen up: a stroke in
         // progress (or one that starts just before the deadline) keeps the page.
         idleTimerJob = scope.launch {
             while (true) {
                 if (view.phase != DiarySurfacePhase.WRITING) return@launch
-                val wait = if (view.isPenDown()) 120L else idleMs - view.msSinceLastPenContact()
+                // Never send under the menu or the model switcher: the AI may be about to change.
+                if (menuOpen || switcherOpen) {
+                    idleSendPaused = true
+                    return@launch
+                }
+                val sincePen = view.msSinceLastPenContact()
+                val idleFor = if (restartClock) minOf(sincePen, SystemClock.uptimeMillis() - startedAt) else sincePen
+                val wait = if (view.isPenDown()) 120L else idleMs - idleFor
                 if (wait <= 0L) break
                 delay(wait.coerceAtLeast(40L))
             }
             commitCurrentPage(view)
+        }
+    }
+
+    // The idle auto-send waits while the menu or the model switcher is open, so a page is never sent
+    // to the AI that was in use before the user picked another one. It starts again once both close.
+    LaunchedEffect(menuOpen, switcherOpen) {
+        val view = surfaceRef ?: return@LaunchedEffect
+        if (menuOpen || switcherOpen) {
+            if (view.phase == DiarySurfacePhase.WRITING && idleTimerJob?.isActive == true) {
+                idleTimerJob?.cancel()
+                idleTimerJob = null
+                idleSendPaused = true
+            }
+        } else if (idleSendPaused) {
+            idleSendPaused = false
+            val strokes = view.getUserStrokesSnapshot()
+            if (view.phase == DiarySurfacePhase.WRITING && strokes.isNotEmpty()) {
+                scheduleIdleCommit(view, strokes, restartClock = true)
+            }
         }
     }
 
@@ -530,7 +587,10 @@ fun RiddleDiaryScreen(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 DiaryHeaderIcon(InkIcons.HelpOutline, "Guide") { surfaceRef?.let { showBuiltInGuide(it) } }
                 DiaryHeaderIcon(InkIcons.Refresh, "Refresh") { surfaceRef?.forceEpdRefresh() }
-                DiaryHeaderIcon(InkIcons.MoreHoriz, "Diary menu", active = menuOpen) { setMenu(!menuOpen) }
+                DiaryHeaderIcon(InkIcons.MoreHoriz, "Diary menu", active = menuOpen) {
+                    switcherOpen = false
+                    setMenu(!menuOpen)
+                }
             }
         }
 
@@ -600,6 +660,8 @@ fun RiddleDiaryScreen(
                     onVoice = { id -> updateDiaryCfg { it.copy(riddleVoice = id) } },
                     onCustomDraft = { customDraft = it },
                     onSaveCustom = { updateDiaryCfg { it.copy(riddleVoice = DiaryVoices.CUSTOM_ID, riddleCustomPrompt = customDraft.trim()) } },
+                    aiModelLabel = if (modelSwitcher != null) aiModelLabel else null,
+                    onAiModel = { setSwitcher(true) },
                     onMemories = {
                         setMenu(false)
                         surfaceRef?.let { writeMemoryIndex(it) }
@@ -613,6 +675,20 @@ fun RiddleDiaryScreen(
                     },
                     onClose = { setMenu(false) },
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 16.dp)
+                )
+            }
+
+            if (switcherOpen && modelSwitcher != null) {
+                modelSwitcher(
+                    { setSwitcher(false) },
+                    {
+                        setSwitcher(false)
+                        keepUnansweredPage()
+                        cancelActiveWork()
+                        surfaceRef?.pauseForExit()
+                        onOpenAiSettings()
+                    },
+                    Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 16.dp)
                 )
             }
         }
@@ -685,6 +761,8 @@ private fun DiaryMenu(
     onVoice: (String) -> Unit,
     onCustomDraft: (String) -> Unit,
     onSaveCustom: () -> Unit,
+    aiModelLabel: String?,
+    onAiModel: () -> Unit,
     onMemories: () -> Unit,
     onSettings: () -> Unit,
     onClose: () -> Unit,
@@ -744,6 +822,7 @@ private fun DiaryMenu(
             DiaryMenuItem("Save my voice", onSaveCustom)
         }
         HorizontalDivider(thickness = 0.5.dp, color = InkPalette.Hairline)
+        if (aiModelLabel != null) DiaryMenuItem("AI model: $aiModelLabel", onAiModel)
         DiaryMenuItem("Memories", onMemories)
         DiaryMenuItem("Settings", onSettings)
         DiaryMenuItem("Close", onClose)

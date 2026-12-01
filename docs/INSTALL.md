@@ -24,9 +24,9 @@ When you're set up, the [User guide](USER_GUIDE.md) shows you around.
 
 Open the release page:
 
-**https://github.com/rzkowskii/Ink-BOOX/releases/tag/v0.1**
+**https://github.com/rzkowskii/Ink-BOOX/releases/latest**
 
-Under **Assets**, download **`Ink-BOOX-v0.1.0.apk`**. An APK is the file Android uses to install an app.
+Under **Assets**, download **`Ink-BOOX-v0.1.1.apk`**. An APK is the file Android uses to install an app.
 
 ## 2. Put the file on your BOOX
 
@@ -35,7 +35,7 @@ Pick whichever way suits you. You only need one.
 ### Option A: download it on the tablet
 
 1. Open the browser on your BOOX.
-2. Go to the release page above and tap **`Ink-BOOX-v0.1.0.apk`** under **Assets**.
+2. Go to the release page above and tap **`Ink-BOOX-v0.1.1.apk`** under **Assets**.
 3. When the download finishes, open it from the browser's downloads list, or find it in the **Download** folder with the BOOX file manager.
 
 This is the simplest way. Go on to [step 3](#3-allow-the-install).
@@ -61,7 +61,7 @@ If you have Android's `adb` tool on your computer:
 
 ```bash
 adb devices                       # your tablet should be listed
-adb install Ink-BOOX-v0.1.0.apk
+adb install Ink-BOOX-v0.1.1.apk
 ```
 
 That's it. You can skip step 3 below.

@@ -75,8 +75,12 @@ object SetupWizard {
             SetupPath.BOTH -> out = withFree(out, choice).copy(heavyProvider = choice.paidProvider)
             SetupPath.SKIP -> Unit
         }
-        // A model override typed for the old provider would be wrong for the new one.
-        if (out.preferredProvider != cfg.preferredProvider) out = out.copy(directModel = "")
+        // A model override typed for the old provider would be wrong for the new one: the old one
+        // stays in its own slot and the new provider brings its own remembered model (or none).
+        if (out.preferredProvider != cfg.preferredProvider) {
+            val slots = ProviderModels.slotsForSave(cfg)
+            out = out.copy(providerModels = slots, directModel = ProviderModels.activeModel(slots, out.preferredProvider))
+        }
         // Gemini's free tier runs on the native client, which reads its model from directModel.
         val freePreset = AiPresets.byId(choice.freePresetId)
         if (choice.path != SetupPath.OWN_KEY && freePreset?.provider == "gemini") {
@@ -104,7 +108,10 @@ object SetupWizard {
             "local" -> cfg.copy(
                 preferredProvider = "local",
                 localServerUrl = choice.localUrl.ifBlank { preset.baseUrl },
-                localModelName = preset.textModel,
+                // A model already picked (for example in the switcher) is kept; the preset only fills a blank.
+                localModelName = cfg.localModelName.trim()
+                    .takeUnless { it.isBlank() || it == ProviderModels.LOCAL_PLACEHOLDER_MODEL }
+                    ?: preset.textModel,
             )
             else -> cfg.copy(
                 preferredProvider = COMPAT_PROVIDER,

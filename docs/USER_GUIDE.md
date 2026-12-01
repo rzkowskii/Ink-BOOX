@@ -356,11 +356,21 @@ The paid services are **Claude (Anthropic)**, **GPT (OpenAI)**, **DeepSeek**, **
 
 **Model.** Pick **Claude**, **GPT**, **DeepSeek**, **Qwen**, **Gemini**, **Local Mac** or **Free AI**.
 
-- For Claude, GPT, DeepSeek, Qwen and Gemini, paste your **API key**. It's kept encrypted on the tablet. **Model name** is optional. Leave it empty for the default.
+- For Claude, GPT, DeepSeek, Qwen and Gemini, paste your **API key**. It's kept encrypted on the tablet. **Model name** is optional. Leave it empty for the default. Each service remembers its own key and model name, so you only type them once.
 - For **Free AI**, change the service or its key in **AI setup**. You can type a **model override** here if you want a different model from that service.
 - For **Local Mac**, see below.
 
 Tap **Save and test connection**. A tick and a short label mean it worked. Otherwise you'll see what went wrong.
+
+### Switch AI model in one tap
+
+Once a service has its key (or your Mac is set up), you never need to retype anything. Open the **AI model** list from any of these places, and tap the model you want:
+
+- On Home, tap **AI: …** at the bottom of the screen.
+- On a notebook page, open the **…** menu and tap **AI model**.
+- In the Diary, open its **…** menu and tap **AI model**.
+
+The list shows every service that has a key, and every model your Local Mac server offers (for example two local models and DeepSeek side by side). The tick marks the one in use. **Manage AI & keys…** opens AI & privacy, for adding a key or changing a server address.
 
 ### Local Mac: your own model on your network
 

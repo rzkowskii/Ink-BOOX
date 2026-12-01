@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rzkowskii/Ink-BOOX/releases/tag/v0.1"><img src="https://img.shields.io/badge/release-v0.1-1B3B6F" alt="Release v0.1"></a>
+  <a href="https://github.com/rzkowskii/Ink-BOOX/releases/latest"><img src="https://img.shields.io/badge/release-v0.1.1-1B3B6F" alt="Release v0.1.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0%20with%20linking%20exception-1B3B6F" alt="License: GPL-3.0 with a linking exception"></a>
   <img src="https://img.shields.io/badge/device-BOOX%20Tab%20Ultra%20C%20Pro-1B3B6F" alt="Device: BOOX Tab Ultra C Pro">
   <img src="https://img.shields.io/badge/Android-8.0%2B-1B3B6F" alt="Android 8.0 or later">
@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rzkowskii/Ink-BOOX/releases/tag/v0.1"><b>Download v0.1</b></a>
+  <a href="https://github.com/rzkowskii/Ink-BOOX/releases/latest"><b>Download v0.1.1</b></a>
   &nbsp;·&nbsp;
   <a href="docs/media/ink-tour.mp4"><b>Watch the 51-second tour</b></a>
   &nbsp;·&nbsp;
@@ -41,7 +41,7 @@ It also has **the Diary**, a quiet page that answers you. Write an entry and res
 
 Ink works without AI too. Notebooks, search, reminders and backups all work offline, and your pages are stored on the tablet. You decide what is sent, and pages you mark private are never sent to an AI.
 
-Version 0.1 is the first public release. It is built and tested on one tablet, the BOOX Tab Ultra C Pro.
+Version 0.1.1 is the current release (0.1 was the first). It is built and tested on one tablet, the BOOX Tab Ultra C Pro.
 
 ## Features
 
@@ -61,6 +61,7 @@ Version 0.1 is the first public release. It is built and tested on one tablet, t
 ### Ask Ink
 
 - Write a question and tap **Ask Ink**. Your handwriting is read on the tablet, and the text it reads is what goes to your AI.
+- **Switch AI model in one tap** from Home, a page's menu or the Diary's menu: every service with a saved key and every model on your Local Mac is listed, and each remembers its own model name.
 - Replies appear in **cursive or neat print**, in blue or black ink, a sentence at a time so the screen stays calm. Code and tables stay exact.
 - Each reply has quick actions: **explain**, **shorten**, **translate**, **save** to memory, **listen** (read aloud) and an **exact** text view.
 - Tap **type** to check and correct what Ink read before you send it. You can also turn on "send by writing *send*".
@@ -176,8 +177,8 @@ More detail: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Install in 3 steps
 
-1. **Download** `Ink-BOOX-v0.1.0.apk` from the [v0.1 release](https://github.com/rzkowskii/Ink-BOOX/releases/tag/v0.1).
-2. **Install it** on the tablet. Copy the file over and tap it (allow installs from that app when asked), or use `adb install Ink-BOOX-v0.1.0.apk`.
+1. **Download** `Ink-BOOX-v0.1.1.apk` from the [latest release](https://github.com/rzkowskii/Ink-BOOX/releases/latest).
+2. **Install it** on the tablet. Copy the file over and tap it (allow installs from that app when asked), or use `adb install Ink-BOOX-v0.1.1.apk`.
 3. **Open Ink** and choose how it should think: Free AI, your own key, both, or not now.
 
 For reminders that fire on time, set Ink's battery use to *Unrestricted* and keep it out of BOOX App Freeze. The full walkthrough, with free keys and updates, is in **[docs/INSTALL.md](docs/INSTALL.md)**.

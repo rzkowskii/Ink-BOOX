@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
@@ -103,7 +104,14 @@ enum class InkRoute {
 
 /** Underlined handwritten link with a full 48 dp touch target, so pen and finger taps land. */
 @Composable
-fun UnderlinedLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, fontSizeSp: Float = 17f) {
+fun UnderlinedLink(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    fontSizeSp: Float = 17f,
+    /** One line, cut with "…" when it does not fit. */
+    singleLine: Boolean = false,
+) {
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -116,7 +124,9 @@ fun UnderlinedLink(text: String, onClick: () -> Unit, modifier: Modifier = Modif
             fontFamily = InkFonts.HandPrint,
             fontSize = fontSizeSp.sp,
             color = InkPalette.InkBlack,
-            textDecoration = TextDecoration.Underline
+            textDecoration = TextDecoration.Underline,
+            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+            overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip
         )
     }
 }
@@ -179,6 +189,7 @@ fun HomeScreen(
     onNewPage: () -> Unit,
     onNavigate: (InkRoute) -> Unit,
     onToggleReminder: (com.neonboox.ink.data.ReminderEntity) -> Unit,
+    onOpenModelSwitcher: () -> Unit = {},
 ) {
     val today = remember { LocalDate.now() }
     val dayOfWeek = remember { today.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())) }
@@ -283,12 +294,30 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 UnderlinedLink("Notebooks", onClick = { onNavigate(InkRoute.NOTEBOOKS) }, fontSizeSp = 19f)
-                Text(
-                    text = "all saved · ${if (state.gatewayHealth.reachable) state.gatewayHealth.accessLevel else "offline"}",
-                    fontFamily = InkFonts.HandPrint,
-                    fontSize = 16.sp,
-                    color = InkPalette.InkMuted
-                )
+                // "AI: <model>" opens the one-tap model switcher. The status takes only the width the
+                // links leave and is cut with "…", so a long local model id never squeezes them.
+                Row(
+                    modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "all saved · ",
+                        fontFamily = InkFonts.HandPrint,
+                        fontSize = 16.sp,
+                        color = InkPalette.InkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val aiName = state.config?.let { com.neonboox.ink.ai.ModelSwitcher.shortLabel(it) } ?: "not set up"
+                    val offline = !state.healthChecking && !state.gatewayHealth.reachable
+                    UnderlinedLink(
+                        text = "AI: $aiName" + if (offline) " (offline)" else "",
+                        onClick = onOpenModelSwitcher,
+                        modifier = Modifier.weight(1f, fill = false),
+                        fontSizeSp = 19f,
+                        singleLine = true
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     EInkRefreshLink(fontSizeSp = 19f)
                     UnderlinedLink("Style", onClick = { onNavigate(InkRoute.STYLE) }, fontSizeSp = 19f)
@@ -1013,7 +1042,10 @@ fun AiPrivacyScreen(state: InkUiState, vm: InkViewModel, onBack: () -> Unit) {
     var geminiKey by remember(cfg) { mutableStateOf(cfg.geminiApiKey) }
     var localUrl by remember(cfg) { mutableStateOf(cfg.localServerUrl) }
     var localModel by remember(cfg) { mutableStateOf(cfg.localModelName) }
-    var directModel by remember(cfg) { mutableStateOf(cfg.directModel) }
+    // Each cloud provider keeps its own model: choosing another provider shows that provider's model.
+    var modelByProvider by remember(cfg) {
+        mutableStateOf(com.neonboox.ink.ai.ProviderModels.CLOUD.associateWith { com.neonboox.ink.ai.ProviderModels.modelFor(cfg, it) })
+    }
     var gatewayUrl by remember(cfg) { mutableStateOf(cfg.baseUrl) }
     var gatewaySecret by remember(cfg) { mutableStateOf(cfg.pairingCode) }
     var monthlyCap by remember(cfg) { mutableStateOf(cfg.monthlyBudgetUsd.toFloat()) }
@@ -1038,7 +1070,11 @@ fun AiPrivacyScreen(state: InkUiState, vm: InkViewModel, onBack: () -> Unit) {
         item { ScreenBackHeader("AI & privacy", onBack = onBack) }
         item {
             SettingHeading("How Ink reaches the AI")
-            ChoiceRow(listOf("direct" to "Straight from this tablet", "gateway" to "Through my Mac"), connMode) { connMode = it }
+            ChoiceRow(listOf("direct" to "Straight from this tablet", "gateway" to "Through my Mac"), connMode) {
+                connMode = it
+                // The Mac's Ollama becomes Local Mac here, so a model on the Mac stays on the Mac.
+                if (it == "direct") provider = com.neonboox.ink.ai.ProviderModels.forDirect(provider)
+            }
             SettingHint(
                 if (connMode == "direct") "Ink talks to the AI service with your key, or to a model running on your Mac."
                 else "Ink sends requests to the Ink gateway on your Mac, which holds the keys."
@@ -1093,6 +1129,13 @@ fun AiPrivacyScreen(state: InkUiState, vm: InkViewModel, onBack: () -> Unit) {
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+                val recentLocal = cfg.recentLocalModels.filter { it != localModel.trim() }
+                if (recentLocal.isNotEmpty()) {
+                    item { SettingHint("Recently used on your Mac (tap to use):") }
+                    items(recentLocal) { name ->
+                        UnderlinedLink(name, onClick = { localModel = name }, fontSizeSp = 18f)
+                    }
+                }
             } else {
                 item {
                     val keyVal = when (provider) {
@@ -1119,10 +1162,16 @@ fun AiPrivacyScreen(state: InkUiState, vm: InkViewModel, onBack: () -> Unit) {
                     )
                 }
                 item {
+                    val cloudProvider = if (com.neonboox.ink.ai.ProviderModels.isCloud(provider)) provider else "openai"
                     OutlinedTextField(
-                        value = directModel,
-                        onValueChange = { directModel = it },
-                        label = { Text("Model name (optional; leave empty for the default)") },
+                        value = modelByProvider[cloudProvider].orEmpty(),
+                        onValueChange = { v -> modelByProvider = modelByProvider + (cloudProvider to v) },
+                        label = {
+                            Text(
+                                "${com.neonboox.ink.ai.ModelSwitcher.providerName(cloudProvider)} model (optional; empty uses " +
+                                    com.neonboox.ink.ai.ProviderModels.defaultModel(cloudProvider) + ")"
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1167,7 +1216,7 @@ fun AiPrivacyScreen(state: InkUiState, vm: InkViewModel, onBack: () -> Unit) {
                     vm.saveSettings(
                         cfg.copy(
                             connectionMode = connMode,
-                            preferredProvider = provider,
+                            preferredProvider = if (connMode == "direct") com.neonboox.ink.ai.ProviderModels.forDirect(provider) else provider,
                             anthropicApiKey = claudeKey,
                             openAiApiKey = gptKey,
                             deepSeekApiKey = deepSeekKey,
@@ -1175,7 +1224,8 @@ fun AiPrivacyScreen(state: InkUiState, vm: InkViewModel, onBack: () -> Unit) {
                             geminiApiKey = geminiKey,
                             localServerUrl = localUrl,
                             localModelName = localModel,
-                            directModel = directModel,
+                            providerModels = modelByProvider.mapValues { it.value.trim() }.filterValues { it.isNotBlank() },
+                            directModel = if (com.neonboox.ink.ai.ProviderModels.isCloud(provider)) modelByProvider[provider].orEmpty() else "",
                             compatModel = compatModel,
                             baseUrl = gatewayUrl,
                             pairingCode = gatewaySecret,
@@ -1245,7 +1295,7 @@ fun SettingsHubScreen(
     val rows = listOf(
         Triple("Style", "${cfg?.handwritingStyle ?: "cursive"} · ${cfg?.replyInkColor ?: "blue"} ink · ${cfg?.paperTemplate ?: "lined"} · $paperModeLabel", InkRoute.STYLE),
         Triple("AI setup", "free AI or your own key", InkRoute.SETUP),
-        Triple("AI & models", cfg?.preferredProvider?.replaceFirstChar { it.uppercase() } ?: "Claude", InkRoute.AI_PRIVACY),
+        Triple("AI & models", cfg?.let { com.neonboox.ink.ai.ModelSwitcher.currentLabel(it) } ?: "Claude", InkRoute.AI_PRIVACY),
         Triple("Pen & screen", state.penPathLabel, InkRoute.STYLE),
         Triple("Pen help", "what the pen can do", InkRoute.GESTURES),
         Triple("Privacy & locks", if (cfg?.inkwellNeverSent == true) "inkwell locked" else "standard", InkRoute.AI_PRIVACY),

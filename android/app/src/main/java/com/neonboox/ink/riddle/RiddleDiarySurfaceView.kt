@@ -129,10 +129,20 @@ class RiddleDiarySurfaceView @JvmOverloads constructor(
             }
         }
 
-    /** Pauses or resumes hardware ink while a menu covers the page. */
+    // True while a menu or panel covers the page. Remembered whatever the phase, so a reply fading
+    // out or a failed send underneath never turns hardware ink back on over the panel.
+    private var menuOpen = false
+
+    /** Pauses or resumes hardware ink (and ignores touches) while a menu covers the page. */
     fun setMenuOpen(open: Boolean) {
-        if (phase != DiarySurfacePhase.WRITING) return
-        setRawDrawingEnabled(!open)
+        if (menuOpen == open) return
+        menuOpen = open
+        if (open) {
+            directContactActive = false
+            booxAdapter?.setEnabled(false)
+        } else if (phase == DiarySurfacePhase.WRITING) {
+            setRawDrawingEnabled(true)
+        }
     }
     var paperColorMode: String = SettingsStore.PAPER_MODE_WARM
         set(value) {
@@ -751,13 +761,15 @@ class RiddleDiarySurfaceView @JvmOverloads constructor(
             emptyList(),
             effectivePenStrokeWidth(),
             ToolMode.PEN,
-            phase == DiarySurfacePhase.WRITING,
+            phase == DiarySurfacePhase.WRITING && !menuOpen,
             activeUserInkColor()
         )
         booxAdapter = adapter
     }
 
     private fun setRawDrawingEnabled(enabled: Boolean) {
+        // An open menu keeps hardware ink off; closing it turns ink back on (see setMenuOpen).
+        if (enabled && menuOpen) return
         if (booxAdapter == null && enabled) {
             initBooxPenIfAvailable()
         } else {
@@ -860,6 +872,9 @@ class RiddleDiarySurfaceView @JvmOverloads constructor(
             }
             return true
         }
+
+        // While a menu covers the page nothing is drawn, erased or woken; the menu closes from its own controls.
+        if (menuOpen) return true
 
         val toolType = event.getToolType(0)
         val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER

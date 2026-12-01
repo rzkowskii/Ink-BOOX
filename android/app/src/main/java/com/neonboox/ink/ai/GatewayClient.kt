@@ -79,8 +79,8 @@ class GatewayClient(private val settingsStore: SettingsStore) {
         }
     }
 
-    suspend fun checkHealth(): GatewayHealth = withContext(Dispatchers.IO) {
-        val cfg = settingsStore.load()
+    /** Checks the connection for [cfg] (the stored settings unless given). */
+    suspend fun checkHealth(cfg: GatewayConfig = settingsStore.load()): GatewayHealth = withContext(Dispatchers.IO) {
         if (cfg.connectionMode == "direct") {
             val configured = buildList {
                 if (cfg.anthropicApiKey.isNotBlank()) add("anthropic")
@@ -116,7 +116,7 @@ class GatewayClient(private val settingsStore: SettingsStore) {
                     if (cfg.openAiApiKey.isBlank()) {
                         return@withContext GatewayHealth(false, accessLevel = "GPT", error = "Add your OpenAI API key")
                     }
-                    val model = cfg.directModel.ifBlank { "gpt-4.1" }
+                    val model = ProviderModels.effectiveModel("openai", cfg.directModel)
                     return@withContext runCatching {
                         val req = withBearer(
                             Request.Builder().url("https://api.openai.com/v1/models/$model").get(),
@@ -165,7 +165,7 @@ class GatewayClient(private val settingsStore: SettingsStore) {
                     if (cfg.geminiApiKey.isBlank()) {
                         return@withContext GatewayHealth(false, accessLevel = "Gemini", error = "Add your Gemini API key")
                     }
-                    val model = cfg.directModel.ifBlank { "gemini-2.5-flash" }
+                    val model = ProviderModels.effectiveModel("gemini", cfg.directModel)
                     return@withContext runCatching {
                         val req = Request.Builder()
                             .url("https://generativelanguage.googleapis.com/v1beta/models/$model")
@@ -212,15 +212,24 @@ class GatewayClient(private val settingsStore: SettingsStore) {
                             if (!resp.isSuccessful) {
                                 return@withContext GatewayHealth(false, accessLevel = "local Mac", error = "Local server HTTP ${resp.code} at $base/models")
                             }
-                            val firstModel = runCatching {
-                                JSONObject(body).optJSONArray("data")?.optJSONObject(0)?.optString("id")
-                            }.getOrNull()
-                            if (!firstModel.isNullOrBlank() && (cfg.localModelName.isBlank() || cfg.localModelName == "local-model")) {
-                                settingsStore.save(cfg.copy(localModelName = firstModel))
+                            // First model that can write replies (LM Studio often lists an embedding model first).
+                            val firstModel = ModelSwitcher.parseModelIds(body)
+                                .firstOrNull { !ModelSwitcher.isEmbeddingModel(it) }
+                            val chosen = cfg.localModelName.takeUnless { it.isBlank() || it == ProviderModels.LOCAL_PLACEHOLDER_MODEL }
+                            if (!firstModel.isNullOrBlank() && chosen == null) {
+                                // Fill only the name, and only if Local Mac is still in use without one:
+                                // settings saved since this check began (a new pick, a key) are kept.
+                                settingsStore.update { now ->
+                                    val unnamed = now.localModelName.isBlank() || now.localModelName == ProviderModels.LOCAL_PLACEHOLDER_MODEL
+                                    if (now.connectionMode == "direct" && now.preferredProvider == "local" && unnamed) {
+                                        now.copy(localModelName = firstModel)
+                                    } else null
+                                }
                             }
+                            val shown = chosen ?: firstModel
                             GatewayHealth(
                                 reachable = true,
-                                accessLevel = if (!firstModel.isNullOrBlank()) "local: $firstModel" else "local Mac ready",
+                                accessLevel = if (!shown.isNullOrBlank()) "local: $shown" else "local Mac ready",
                                 configuredProviders = configured,
                                 detectedLocalModel = firstModel
                             )
@@ -229,12 +238,12 @@ class GatewayClient(private val settingsStore: SettingsStore) {
                         GatewayHealth(false, accessLevel = "local Mac", error = "Cannot reach $base (${it.message})")
                     }
                 }
-            }
-
-            return@withContext if (configured.isEmpty()) {
-                GatewayHealth(false, accessLevel = "direct", error = "Add an API key or Local Mac URL in AI & privacy")
-            } else {
-                GatewayHealth(true, accessLevel = "direct API", configuredProviders = configured)
+                // A name the tablet cannot run itself is never reported as working (see streamAsk).
+                else -> return@withContext if (configured.isEmpty()) {
+                    GatewayHealth(false, accessLevel = "direct", error = "Add an API key or Local Mac URL in AI & privacy")
+                } else {
+                    GatewayHealth(false, accessLevel = "direct", configuredProviders = configured, error = "Pick a model in AI & privacy")
+                }
             }
         }
 
@@ -272,6 +281,47 @@ class GatewayClient(private val settingsStore: SettingsStore) {
         }
     }
 
+    /** Short timeouts for the model switcher, which waits on these while its panel is open. */
+    private val listClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
+     * Model ids the Local Mac server lists at <localServerUrl>/models (embedding models included;
+     * the switcher hides them), or null when the server cannot be reached.
+     */
+    suspend fun fetchLocalModels(cfg: GatewayConfig = settingsStore.load()): List<String>? = withContext(Dispatchers.IO) {
+        if (cfg.localServerUrl.isBlank()) return@withContext null
+        val base = normalizeOpenAiBase(cfg.localServerUrl)
+        // The model list needs no credential. The pairing secret goes along only while Local Mac
+        // is the AI in use, exactly as its health check and chat requests already send it.
+        val secret = if (cfg.preferredProvider == "local") cfg.pairingCode else ""
+        runCatching {
+            val req = withBearer(Request.Builder().url("$base/models").get(), secret).build()
+            listClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) ModelSwitcher.parseModelIds(resp.body?.string().orEmpty()) else null
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Providers the Mac gateway holds keys for (name -> model it runs), from its /health reply, or
+     * null when the gateway cannot be reached.
+     */
+    suspend fun fetchGatewayProviders(cfg: GatewayConfig = settingsStore.load()): Map<String, String>? = withContext(Dispatchers.IO) {
+        if (cfg.baseUrl.isBlank()) return@withContext null
+        runCatching {
+            val req = Request.Builder().url("${cfg.baseUrl.trimEnd('/')}/health").get().build()
+            listClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) ModelSwitcher.parseGatewayProviders(resp.body?.string().orEmpty()) else null
+            }
+        }.getOrNull()
+    }
+
     fun streamAsk(
         taskId: String,
         mode: String,
@@ -297,6 +347,7 @@ class GatewayClient(private val settingsStore: SettingsStore) {
                         onEvent(StreamEvent.Failed("${preset.label} needs your account id. Open Settings -> AI setup."))
                         object : CancellableRequest { override fun cancel() {} }
                     } else {
+                        if (!preset.supportsVision) noticeImagesNotSent(preset.label, imagesBase64, onEvent)
                         streamOpenAiCompatible(
                             endpointUrl = preset.chatCompletionsUrl(cfg.compatAccountId),
                             apiKey = cfg.compatApiKey,
@@ -313,23 +364,26 @@ class GatewayClient(private val settingsStore: SettingsStore) {
                 }
                 "anthropic" -> streamDirectAnthropic(cfg, taskId, systemPrompt, messages, imagesBase64, onEvent)
                 "gemini" -> callDirectGemini(cfg, taskId, systemPrompt, messages, imagesBase64, onEvent)
-                "deepseek" -> streamOpenAiCompatible(
-                    endpointUrl = "https://api.deepseek.com/chat/completions",
-                    apiKey = cfg.deepSeekApiKey,
-                    providerLabel = "DeepSeek",
-                    model = cfg.directModel.ifBlank { "deepseek-chat" },
-                    supportsVision = false,
-                    taskId = taskId,
-                    systemPrompt = systemPrompt,
-                    messages = messages,
-                    imagesBase64 = emptyList(),
-                    onEvent = onEvent
-                )
+                "deepseek" -> {
+                    noticeImagesNotSent("DeepSeek", imagesBase64, onEvent)
+                    streamOpenAiCompatible(
+                        endpointUrl = "https://api.deepseek.com/chat/completions",
+                        apiKey = cfg.deepSeekApiKey,
+                        providerLabel = "DeepSeek",
+                        model = ProviderModels.effectiveModel("deepseek", cfg.directModel),
+                        supportsVision = false,
+                        taskId = taskId,
+                        systemPrompt = systemPrompt,
+                        messages = messages,
+                        imagesBase64 = emptyList(),
+                        onEvent = onEvent
+                    )
+                }
                 "qwen" -> streamOpenAiCompatible(
                     endpointUrl = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
                     apiKey = cfg.qwenApiKey,
                     providerLabel = "Qwen",
-                    model = cfg.directModel.ifBlank { "qwen-plus" },
+                    model = ProviderModels.effectiveModel("qwen", cfg.directModel),
                     supportsVision = true,
                     taskId = taskId,
                     systemPrompt = systemPrompt,
@@ -353,11 +407,11 @@ class GatewayClient(private val settingsStore: SettingsStore) {
                         allowEmptyKey = true
                     )
                 }
-                else -> streamOpenAiCompatible(
+                "openai" -> streamOpenAiCompatible(
                     endpointUrl = "https://api.openai.com/v1/chat/completions",
                     apiKey = cfg.openAiApiKey,
                     providerLabel = "GPT",
-                    model = cfg.directModel.ifBlank { "gpt-4.1" },
+                    model = ProviderModels.effectiveModel("openai", cfg.directModel),
                     supportsVision = true,
                     taskId = taskId,
                     systemPrompt = systemPrompt,
@@ -365,10 +419,21 @@ class GatewayClient(private val settingsStore: SettingsStore) {
                     imagesBase64 = imagesBase64,
                     onEvent = onEvent
                 )
+                // Never fall back to another service (and its key) for a name the tablet cannot run.
+                else -> {
+                    onEvent(StreamEvent.Failed("No AI model is picked for this tablet. Pick one in Settings -> AI & models."))
+                    object : CancellableRequest { override fun cancel() {} }
+                }
             }
         } else {
             streamViaGateway(cfg, taskId, mode, systemPrompt, messages, imagesBase64, enableTools, onEvent)
         }
+    }
+
+    /** Says so when a provider that cannot read images drops them, as the Mac gateway does. */
+    private fun noticeImagesNotSent(label: String, imagesBase64: List<Pair<String, String>>, onEvent: (StreamEvent) -> Unit) {
+        if (imagesBase64.isEmpty()) return
+        onEvent(StreamEvent.ToolResult("notice", "$label cannot read images, so the attachment was not sent."))
     }
 
     private fun streamOpenAiCompatible(
@@ -506,8 +571,8 @@ class GatewayClient(private val settingsStore: SettingsStore) {
             onEvent(StreamEvent.Failed("Claude API key is empty. Add it under Settings -> AI & models."))
             return object : CancellableRequest { override fun cancel() {} }
         }
-        // The model override is shared by all providers, so only use it here when it names a Claude model.
-        val model = cfg.directModel.takeIf { it.startsWith("claude-") } ?: DEFAULT_CLAUDE_MODEL
+        // directModel is Claude's own remembered override; anything that is not a Claude id falls back.
+        val model = ProviderModels.effectiveModel("anthropic", cfg.directModel)
         val apiMessages = JSONArray()
         messages.forEachIndexed { idx, (role, content) ->
             val mappedRole = if (role == "assistant") "assistant" else "user"
@@ -637,7 +702,7 @@ class GatewayClient(private val settingsStore: SettingsStore) {
             onEvent(StreamEvent.Failed("Gemini API key is empty. Add it under Settings -> AI & models."))
             return object : CancellableRequest { override fun cancel() {} }
         }
-        val model = cfg.directModel.ifBlank { "gemini-2.5-flash" }
+        val model = ProviderModels.effectiveModel("gemini", cfg.directModel)
         val contents = JSONArray()
         messages.forEachIndexed { idx, (role, content) ->
             val parts = JSONArray().put(JSONObject().put("text", content))

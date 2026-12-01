@@ -107,6 +107,28 @@ fun InkApp(app: InkApplication) {
     var inkViewRef by remember { mutableStateOf<SurfaceInkView?>(null) }
     var showPaperMenu by remember { mutableStateOf(false) }
     var replyExpanded by remember { mutableStateOf(false) }
+    // One-tap AI model switcher (Home status text, page "…" menu); the Diary keeps its own.
+    var showModelSwitcher by remember { mutableStateOf(false) }
+    // Where Back from AI & privacy goes: Settings, or the screen whose switcher opened it.
+    var aiReturnRoute by remember { mutableStateOf(InkRoute.SETTINGS) }
+    val aiModelLabel = state.config?.let { com.neonboox.ink.ai.ModelSwitcher.currentLabel(it) } ?: "not set up"
+    val modelSwitcherPanel: @Composable (onClose: () -> Unit, onManage: () -> Unit, modifier: Modifier) -> Unit =
+        { onClose, onManage, modifier ->
+            ModelSwitcherPanel(
+                ui = state.modelSwitcher,
+                currentLabel = aiModelLabel,
+                onOpen = { vm.loadModelChoices() },
+                onPick = { vm.switchModel(it) },
+                onManage = onManage,
+                onClose = onClose,
+                modifier = modifier,
+            )
+        }
+    fun openAiSettingsFrom(from: InkRoute) {
+        showModelSwitcher = false
+        aiReturnRoute = from
+        route = InkRoute.AI_PRIVACY
+    }
 
     fun selectTool(mode: ToolMode) {
         vm.setToolMode(mode)
@@ -171,6 +193,7 @@ fun InkApp(app: InkApplication) {
     }
     LaunchedEffect(route) {
         showPaperMenu = false
+        showModelSwitcher = false
         replyExpanded = false
         val from = previousRoute
         previousRoute = route
@@ -192,13 +215,15 @@ fun InkApp(app: InkApplication) {
         replyExpanded = false
     }
 
-    BackHandler(enabled = route != InkRoute.HOME || state.showTranscriptBar || showPaperMenu || replyExpanded) {
+    BackHandler(enabled = route != InkRoute.HOME || state.showTranscriptBar || showPaperMenu || showModelSwitcher || replyExpanded) {
         when {
+            showModelSwitcher -> showModelSwitcher = false
             showPaperMenu -> showPaperMenu = false
             replyExpanded -> replyExpanded = false
             state.showTranscriptBar -> vm.dismissTranscriptBar()
             route == InkRoute.STYLE -> route = styleReturnRoute
-            route == InkRoute.GESTURES || route == InkRoute.AI_PRIVACY || route == InkRoute.SETUP -> route = InkRoute.SETTINGS
+            route == InkRoute.AI_PRIVACY -> route = aiReturnRoute
+            route == InkRoute.GESTURES || route == InkRoute.SETUP -> route = InkRoute.SETTINGS
             route != InkRoute.HOME -> route = InkRoute.HOME
         }
     }
@@ -206,6 +231,7 @@ fun InkApp(app: InkApplication) {
     val fullModalOverlay = route != InkRoute.PAPER ||
         state.showTranscriptBar ||
         showPaperMenu ||
+        showModelSwitcher ||
         replyExpanded ||
         voiceState.isListening ||
         voiceState.finalTranscript.isNotBlank()
@@ -225,24 +251,34 @@ fun InkApp(app: InkApplication) {
             if (route == InkRoute.PAPER || route == InkRoute.RIDDLE_DIARY) baseDensity else readingDensity
     ) {
     when (route) {
-        InkRoute.HOME -> HomeScreen(
-            state = state,
-            onContinue = { route = InkRoute.PAPER },
-            onOpenInkwell = {
-                vm.switchMode(NotebookKind.INKWELL)
-                route = InkRoute.PAPER
-            },
-            onOpenDiary = { route = InkRoute.RIDDLE_DIARY },
-            onNewPage = {
-                vm.createNewPage()
-                route = InkRoute.PAPER
-            },
-            onNavigate = { target ->
-                if (target == InkRoute.STYLE) styleReturnRoute = InkRoute.HOME
-                route = target
-            },
-            onToggleReminder = { vm.toggleReminderComplete(it) }
-        )
+        InkRoute.HOME -> Box(modifier = Modifier.fillMaxSize()) {
+            HomeScreen(
+                state = state,
+                onContinue = { route = InkRoute.PAPER },
+                onOpenInkwell = {
+                    vm.switchMode(NotebookKind.INKWELL)
+                    route = InkRoute.PAPER
+                },
+                onOpenDiary = { route = InkRoute.RIDDLE_DIARY },
+                onNewPage = {
+                    vm.createNewPage()
+                    route = InkRoute.PAPER
+                },
+                onNavigate = { target ->
+                    if (target == InkRoute.STYLE) styleReturnRoute = InkRoute.HOME
+                    route = target
+                },
+                onToggleReminder = { vm.toggleReminderComplete(it) },
+                onOpenModelSwitcher = { showModelSwitcher = !showModelSwitcher }
+            )
+            if (showModelSwitcher) {
+                modelSwitcherPanel(
+                    { showModelSwitcher = false },
+                    { openAiSettingsFrom(InkRoute.HOME) },
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)
+                )
+            }
+        }
 
         InkRoute.RIDDLE_DIARY -> RiddleDiaryScreen(
             app = app,
@@ -252,6 +288,9 @@ fun InkApp(app: InkApplication) {
                 styleReturnRoute = InkRoute.RIDDLE_DIARY
                 route = InkRoute.STYLE
             },
+            aiModelLabel = aiModelLabel,
+            onOpenAiSettings = { openAiSettingsFrom(InkRoute.RIDDLE_DIARY) },
+            modelSwitcher = modelSwitcherPanel,
             onExit = { route = InkRoute.HOME }
         )
 
@@ -283,12 +322,13 @@ fun InkApp(app: InkApplication) {
             onBack = { route = InkRoute.HOME }
         )
         InkRoute.MEMORY -> InkwellMemoryScreen(state = state, vm = vm, onBack = { route = InkRoute.HOME })
-        InkRoute.AI_PRIVACY -> AiPrivacyScreen(state = state, vm = vm, onBack = { route = InkRoute.SETTINGS })
+        InkRoute.AI_PRIVACY -> AiPrivacyScreen(state = state, vm = vm, onBack = { route = aiReturnRoute })
         InkRoute.SETTINGS -> SettingsHubScreen(
             state = state,
             vm = vm,
             onNavigate = { target ->
                 if (target == InkRoute.STYLE) styleReturnRoute = InkRoute.SETTINGS
+                if (target == InkRoute.AI_PRIVACY) aiReturnRoute = InkRoute.SETTINGS
                 route = target
             },
             onBack = { route = InkRoute.HOME }
@@ -467,7 +507,10 @@ fun InkApp(app: InkApplication) {
                             icon = InkIcons.MoreHoriz,
                             contentDescription = "Paper menu",
                             active = showPaperMenu,
-                            onClick = { showPaperMenu = !showPaperMenu }
+                            onClick = {
+                                showPaperMenu = !showPaperMenu
+                                showModelSwitcher = false
+                            }
                         )
                     }
                 }
@@ -981,11 +1024,24 @@ fun InkApp(app: InkApplication) {
                                 vm.togglePrivatePage()
                                 showPaperMenu = false
                             }
+                            PaperMenuItem("AI model: $aiModelLabel") {
+                                // Opened in the same frame the menu closes, so hardware ink stays paused.
+                                showPaperMenu = false
+                                showModelSwitcher = true
+                            }
                             PaperMenuItem("Settings") {
                                 showPaperMenu = false
                                 route = InkRoute.SETTINGS
                             }
                         }
+                    }
+
+                    if (showModelSwitcher) {
+                        modelSwitcherPanel(
+                            { showModelSwitcher = false },
+                            { openAiSettingsFrom(InkRoute.PAPER) },
+                            Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 16.dp)
+                        )
                     }
                 }
 

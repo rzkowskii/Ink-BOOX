@@ -7,10 +7,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.neonboox.ink.InkApplication
+import com.neonboox.ink.ai.AiRouting
 import com.neonboox.ink.ai.CancellableRequest
 import com.neonboox.ink.ai.EInkStreamBuffer
+import com.neonboox.ink.ai.Fetched
 import com.neonboox.ink.ai.GatewayConfig
 import com.neonboox.ink.ai.GatewayHealth
+import com.neonboox.ink.ai.ModelChoice
+import com.neonboox.ink.ai.ModelSwitcher
 import com.neonboox.ink.ai.ReplySpeech
 import com.neonboox.ink.ai.StreamEvent
 import com.neonboox.ink.ai.VoiceController
@@ -53,6 +57,12 @@ data class SentAuditEntry(
     val detail: String,
 )
 
+/** What the one-tap model switcher shows: its rows, and whether the Mac is still being asked. */
+data class ModelSwitcherUi(
+    val entries: List<ModelChoice> = emptyList(),
+    val checking: Boolean = false,
+)
+
 data class InkUiState(
     val activeKind: NotebookKind = NotebookKind.NOTEBOOK,
     val activeNotebook: NotebookEntity? = null,
@@ -80,6 +90,9 @@ data class InkUiState(
     val statusNotice: String = "",
     val config: GatewayConfig? = null,
     val gatewayHealth: GatewayHealth = GatewayHealth(false),
+    /** True while the connection check for the current settings is running. */
+    val healthChecking: Boolean = false,
+    val modelSwitcher: ModelSwitcherUi = ModelSwitcherUi(),
     val saveState: SaveState = SaveState.SAVED,
     val searchResults: List<PageEntity> = emptyList(),
     val memories: List<InkwellMemoryEntity> = emptyList(),
@@ -760,8 +773,13 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
             val ctx = app.memoryEngine.buildContextForPrompt(nb, updatedPage, promptText, cfg.inkwellTone)
             val messages = ctx.recentTurns + ("user" to modelUserPrompt)
 
+            // The provider that actually gets this page: Coding mode and photos may go to the partner.
+            val sentProvider = if (cfg.connectionMode == "direct") {
+                AiRouting.providerFor(cfg, nb.kind.lowercase(), hasImages = images.isNotEmpty())
+            } else cfg.preferredProvider
+
             app.repository.upsertTask(
-                AgentTaskEntity(taskId = taskId, pageId = page.id, prompt = promptText, provider = cfg.preferredProvider, status = "running")
+                AgentTaskEntity(taskId = taskId, pageId = page.id, prompt = promptText, provider = sentProvider, status = "running")
             )
 
             _uiState.update {
@@ -775,7 +793,7 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
                     recoverableTaskId = null,
                     activeTaskId = taskId,
                     streamingReplyText = "",
-                    activeToolActivity = if (cfg.connectionMode == "direct") "Writing with ${cfg.preferredProvider}…" else "Connecting to Mac gateway…",
+                    activeToolActivity = if (cfg.connectionMode == "direct") "Writing with $sentProvider…" else "Connecting to Mac gateway…",
                     statusNotice = ""
                 )
             }
@@ -818,7 +836,7 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
                             }
                             app.repository.upsertTask(
                                 AgentTaskEntity(
-                                    taskId = taskId, pageId = page.id, prompt = promptText, provider = cfg.preferredProvider,
+                                    taskId = taskId, pageId = page.id, prompt = promptText, provider = sentProvider,
                                     status = "completed", responsePreview = finalText.take(160),
                                     inputTokens = ev.inputTokens, outputTokens = ev.outputTokens
                                 )
@@ -842,7 +860,7 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
                         buffer.cancel()
                         viewModelScope.launch {
                             app.repository.upsertTask(
-                                AgentTaskEntity(taskId = taskId, pageId = page.id, prompt = promptText, provider = cfg.preferredProvider, status = "failed", responsePreview = ev.message)
+                                AgentTaskEntity(taskId = taskId, pageId = page.id, prompt = promptText, provider = sentProvider, status = "failed", responsePreview = ev.message)
                             )
                             _uiState.update {
                                 it.copy(
@@ -865,6 +883,8 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
         val cfg = _uiState.value.config ?: app.settingsStore.load()
         viewModelScope.launch {
             _uiState.update { it.copy(statusNotice = "Checking Mac gateway for completed reply…") }
+            // Keep the provider the page was sent to, even if another model was picked since.
+            val sentProvider = app.repository.getTask(taskId)?.provider?.takeIf { it.isNotBlank() } ?: cfg.preferredProvider
             app.gatewayClient.recoverGatewayTask(taskId).onSuccess { recovered ->
                 when {
                     recovered.status == "completed" && recovered.responseText.isNotBlank() -> {
@@ -881,7 +901,7 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
                                 taskId = taskId,
                                 pageId = page.id,
                                 prompt = "Recovered gateway reply",
-                                provider = cfg.preferredProvider,
+                                provider = sentProvider,
                                 status = "completed",
                                 responsePreview = recovered.responseText.take(160),
                                 inputTokens = recovered.inputTokens,
@@ -1097,15 +1117,90 @@ class InkViewModel(private val app: InkApplication) : ViewModel() {
     }
 
     fun saveSettings(config: GatewayConfig) {
-        app.settingsStore.save(config)
-        _uiState.update { it.copy(config = config, statusNotice = "Saved.") }
+        val saved = app.settingsStore.save(config)
+        _uiState.update { it.copy(config = saved, statusNotice = "Saved.") }
         refreshGatewayHealth()
     }
 
-    fun refreshGatewayHealth() {
+    // Last lists the model switcher got from the Mac, reused while it asks again.
+    private var switcherLocal: Fetched<List<String>> = Fetched.NotChecked
+    private var switcherGateway: Fetched<Map<String, String>> = Fetched.NotChecked
+    private var switcherJob: Job? = null
+
+    /**
+     * Fills the model switcher: at once from saved settings, then again once the local server (or
+     * the Mac gateway) has said which models it has. Network calls run off the main thread.
+     */
+    fun loadModelChoices() {
+        switcherJob?.cancel()
+        switcherJob = viewModelScope.launch {
+            val cfg = withContext(Dispatchers.IO) { app.settingsStore.load() }
+            val fetchLocal = ModelSwitcher.shouldFetchLocal(cfg)
+            val fetchGateway = ModelSwitcher.shouldFetchGateway(cfg)
+            _uiState.update {
+                it.copy(
+                    config = cfg,
+                    modelSwitcher = ModelSwitcherUi(
+                        entries = ModelSwitcher.build(cfg, switcherLocal, switcherGateway),
+                        checking = fetchLocal || fetchGateway,
+                    )
+                )
+            }
+            if (fetchLocal) {
+                switcherLocal = app.gatewayClient.fetchLocalModels(cfg)
+                    ?.let { Fetched.Listed(it) } ?: Fetched.Unreachable
+            }
+            if (fetchGateway) {
+                switcherGateway = app.gatewayClient.fetchGatewayProviders(cfg)
+                    ?.let { Fetched.Listed(it) } ?: Fetched.Unreachable
+            }
+            // Settings may have changed while the Mac was answering.
+            val latest = withContext(Dispatchers.IO) { app.settingsStore.load() }
+            _uiState.update {
+                it.copy(modelSwitcher = ModelSwitcherUi(ModelSwitcher.build(latest, switcherLocal, switcherGateway), checking = false))
+            }
+        }
+    }
+
+    /** Makes [choice] the AI in one tap: saves it, then checks the connection so the status updates. */
+    fun switchModel(choice: ModelChoice) {
         viewModelScope.launch {
-            val health = app.gatewayClient.checkHealth()
-            _uiState.update { it.copy(gatewayHealth = health) }
+            // Start from what is stored, not the screen's copy: the Diary saves its own settings.
+            val saved = withContext(Dispatchers.IO) {
+                val base = app.settingsStore.load()
+                val next = ModelSwitcher.apply(base, choice)
+                if (next == base) base else app.settingsStore.save(next)
+            }
+            _uiState.update {
+                it.copy(
+                    config = saved,
+                    statusNotice = "AI model: ${ModelSwitcher.currentLabel(saved)}",
+                    modelSwitcher = it.modelSwitcher.copy(entries = ModelSwitcher.build(saved, switcherLocal, switcherGateway)),
+                )
+            }
+            refreshGatewayHealth()
+        }
+    }
+
+    private var healthJob: Job? = null
+
+    /**
+     * Checks the connection for the settings stored now. A newer check replaces an older one, and
+     * a result for a provider or connection mode that changed meanwhile is dropped (and checked
+     * again), so the status never names an AI that is no longer in use.
+     */
+    fun refreshGatewayHealth() {
+        healthJob?.cancel()
+        _uiState.update { it.copy(healthChecking = true) }
+        healthJob = viewModelScope.launch {
+            val cfg = withContext(Dispatchers.IO) { app.settingsStore.load() }
+            val health = app.gatewayClient.checkHealth(cfg)
+            val now = withContext(Dispatchers.IO) { app.settingsStore.load() }
+            if (now.preferredProvider != cfg.preferredProvider || now.connectionMode != cfg.connectionMode) {
+                refreshGatewayHealth()
+                return@launch
+            }
+            _uiState.update { it.copy(gatewayHealth = health, healthChecking = false) }
         }
     }
 

@@ -18,6 +18,7 @@ data class GatewayConfig(
     val geminiApiKey: String,
     val localServerUrl: String,       // LM Studio (:1234/v1), llama.cpp (:8080/v1), Ollama (:11434/v1)
     val localModelName: String,
+    /** The active provider's model override ("" = its default); mirrors its slot in [providerModels]. */
     val directModel: String,
     val handwritingStyle: String,     // "cursive" | "print"
     val replyInkColor: String,        // "blue" | "black"
@@ -49,6 +50,10 @@ data class GatewayConfig(
     val heavyProvider: String = "",
     /** True once the AI setup wizard was finished or skipped. */
     val setupDone: Boolean = false,
+    /** Model override remembered per cloud provider (see [ProviderModels]); not secret. */
+    val providerModels: Map<String, String> = emptyMap(),
+    /** Local model names picked recently, newest first. */
+    val recentLocalModels: List<String> = emptyList(),
 ) {
     /** The key for the selected free preset, or "" if none. */
     val compatApiKey: String get() = compatKeys[compatPresetId].orEmpty()
@@ -157,15 +162,42 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /**
+     * One-time move of the old shared "direct_model" override into the slot of the provider it was
+     * saved for. The old key is removed afterwards, and an existing slot is never overwritten.
+     */
+    private fun migrateLegacyDirectModel() {
+        if (!prefs.contains(ProviderModels.LEGACY_KEY)) return
+        val legacy = prefs.getString(ProviderModels.LEGACY_KEY, "")
+        val active = prefs.getString("provider", "anthropic") ?: "anthropic"
+        val before = readModelSlots()
+        val after = ProviderModels.migrateLegacy(legacy, active, before)
+        val editor = prefs.edit()
+        after.forEach { (provider, model) ->
+            if (before[provider] != model) editor.putString(ProviderModels.slotKey(provider), model)
+        }
+        editor.remove(ProviderModels.LEGACY_KEY).commit()
+    }
+
+    private fun readModelSlots(): Map<String, String> =
+        ProviderModels.CLOUD
+            .associateWith { prefs.getString(ProviderModels.slotKey(it), "").orEmpty().trim() }
+            .filterValues { it.isNotBlank() }
+
     fun load(): GatewayConfig {
         cachedConfig?.let { return it }
         return synchronized(this) {
             cachedConfig?.let { return@synchronized it }
+            migrateLegacyDirectModel()
+            val connectionMode = prefs.getString("connection_mode", "direct") ?: "direct"
+            val storedProvider = prefs.getString("provider", "anthropic") ?: "anthropic"
+            val provider = if (connectionMode == "direct") ProviderModels.forDirect(storedProvider) else storedProvider
+            val modelSlots = readModelSlots()
             val loaded = GatewayConfig(
-                connectionMode = prefs.getString("connection_mode", "direct") ?: "direct",
+                connectionMode = connectionMode,
                 baseUrl = prefs.getString("base_url", DEFAULT_BASE_URL) ?: DEFAULT_BASE_URL,
                 pairingCode = securePrefs.getString("gateway_pairing", "") ?: "",
-                preferredProvider = prefs.getString("provider", "anthropic") ?: "anthropic",
+                preferredProvider = provider,
                 openAiApiKey = securePrefs.getString("openai_credential", "") ?: "",
                 anthropicApiKey = securePrefs.getString("anthropic_credential", "") ?: "",
                 deepSeekApiKey = securePrefs.getString("deepseek_credential", "") ?: "",
@@ -173,7 +205,7 @@ class SettingsStore(context: Context) {
                 geminiApiKey = securePrefs.getString("gemini_credential", "") ?: "",
                 localServerUrl = prefs.getString("local_server_url", DEFAULT_LOCAL_SERVER_URL) ?: DEFAULT_LOCAL_SERVER_URL,
                 localModelName = prefs.getString("local_model_name", "") ?: "",
-                directModel = prefs.getString("direct_model", "") ?: "",
+                directModel = ProviderModels.activeModel(modelSlots, provider),
                 handwritingStyle = prefs.getString("handwriting_style", "cursive") ?: "cursive",
                 replyInkColor = prefs.getString("reply_ink_color", "black") ?: "black",
                 paperTemplate = prefs.getString("paper_template", "lined") ?: "lined",
@@ -203,13 +235,32 @@ class SettingsStore(context: Context) {
                 compatAccountId = prefs.getString("compat_account_id", "") ?: "",
                 heavyProvider = prefs.getString("heavy_provider", "") ?: "",
                 setupDone = prefs.getBoolean("setup_done", false),
+                providerModels = modelSlots,
+                recentLocalModels = ProviderModels.decodeRecent(prefs.getString(ProviderModels.RECENT_LOCAL_KEY, "")),
             )
             cachedConfig = loaded
             loaded
         }
     }
 
-    fun save(config: GatewayConfig) {
+    /**
+     * Applies [change] to the stored settings and saves the result, all under the store's lock, so
+     * a slow background task never writes back an old copy over newer settings. [change] returns
+     * null to leave everything as it is. Returns the settings as stored.
+     */
+    fun update(change: (GatewayConfig) -> GatewayConfig?): GatewayConfig = synchronized(this) {
+        val current = load()
+        val next = change(current)
+        if (next == null || next == current) current else save(next)
+    }
+
+    /**
+     * Saves [requested] and returns it as stored (trimmed, model slots and recent local models filled
+     * in, and in direct mode a provider the tablet can run; see [ProviderModels.forMode]).
+     */
+    fun save(requested: GatewayConfig): GatewayConfig {
+        val config = ProviderModels.forMode(requested)
+        val slots = ProviderModels.slotsForSave(config)
         val normalized = config.copy(
             baseUrl = config.baseUrl.trim().trimEnd('/'),
             pairingCode = config.pairingCode.trim(),
@@ -220,11 +271,13 @@ class SettingsStore(context: Context) {
             geminiApiKey = config.geminiApiKey.trim(),
             localServerUrl = config.localServerUrl.trim().trimEnd('/'),
             localModelName = config.localModelName.trim(),
-            directModel = config.directModel.trim(),
+            directModel = ProviderModels.activeModel(slots, config.preferredProvider),
             userName = config.userName.trim(),
             compatModel = config.compatModel.trim(),
             compatKeys = config.compatKeys.mapValues { it.value.trim() },
             compatAccountId = config.compatAccountId.trim(),
+            providerModels = slots,
+            recentLocalModels = ProviderModels.rememberLocal(config.recentLocalModels, config.localModelName),
         )
         synchronized(this) {
             cachedConfig = normalized
@@ -252,7 +305,14 @@ class SettingsStore(context: Context) {
                 .putString("provider", normalized.preferredProvider)
                 .putString("local_server_url", normalized.localServerUrl)
                 .putString("local_model_name", normalized.localModelName)
-                .putString("direct_model", normalized.directModel)
+                .also { editor ->
+                    ProviderModels.CLOUD.forEach { p ->
+                        val model = normalized.providerModels[p].orEmpty()
+                        if (model.isBlank()) editor.remove(ProviderModels.slotKey(p))
+                        else editor.putString(ProviderModels.slotKey(p), model)
+                    }
+                }
+                .putString(ProviderModels.RECENT_LOCAL_KEY, ProviderModels.encodeRecent(normalized.recentLocalModels))
                 .putString("handwriting_style", normalized.handwritingStyle)
                 .putString("reply_ink_color", normalized.replyInkColor)
                 .putString("paper_template", normalized.paperTemplate)
@@ -280,5 +340,6 @@ class SettingsStore(context: Context) {
                 .putBoolean("setup_done", normalized.setupDone)
                 .apply()
         }
+        return normalized
     }
 }

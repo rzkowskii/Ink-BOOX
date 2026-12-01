@@ -51,7 +51,10 @@ fun SetupWizardScreen(state: InkUiState, vm: InkViewModel, onFinish: () -> Unit)
     var freeKey by remember { mutableStateOf("") }
     var accountId by remember { mutableStateOf(cfg.compatAccountId) }
     var localUrl by remember { mutableStateOf("") }
-    var paidProvider by remember { mutableStateOf(cfg.heavyProvider.ifBlank { "anthropic" }) }
+    // The partner can be a Local Mac / free fallback after a switcher pick; only a paid one is offered here.
+    var paidProvider by remember {
+        mutableStateOf(cfg.heavyProvider.takeIf { com.neonboox.ink.ai.ProviderModels.isCloud(it) } ?: "anthropic")
+    }
     var paidKey by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
